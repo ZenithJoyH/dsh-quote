@@ -2,9 +2,9 @@
 
 [![npm version](https://img.shields.io/npm/v/dsh-quote-cards.svg)](https://www.npmjs.com/package/dsh-quote-cards)
 
-> ⚠️ **当前请从 GitHub 源安装。** npm 上的 `0.1.0` 是旧包，还没有 bundle patch，插件管理器会拒绝一键安装；带 bundle patch 的 `0.1.1` 正在等待发布。
+> ⚠️ **当前请从 GitHub 源安装。** 本次修复随 GitHub 仓库的 `0.1.2` 版本提供。
 >
-> **Install from GitHub for now.** npm `0.1.0` predates the bundle patch and is refused by the plugin manager; `0.1.1` is pending publication.
+> **Install from GitHub for now.** The GitHub repository contains the 0.1.2 fixes.
 
 > 一个 [DeepSeek Harness (dsh)](https://github.com/deepseek-ai/deepseek-harness) Web 插件：把引用变成**输入框上方的多张引用卡片**，发送时再合并成带出处的引用块。
 >
@@ -22,12 +22,17 @@
 
 - 🗂 **多段引用卡片**：最多同时收集 8 段，卡片显示来源（助手 / 选中文字）、时间和摘要，可单条移除或一键清空；
 - ✍️ **每条引用独立回复**：每张引用卡片自带一个回复框，发送时按「引用 → 对该条的回复」成对合并；底部输入框可再补一段总回复；
-- 📥 **只预填、不发送**：点「放入输入框」会把引用 + 回复合并成草稿放进输入框，不提交；引用使用 DSH 原生引用预览（不是裸露的 `> **...**` 文本），任务还在跑时可以先把回复写好，等结束再发；
+- 📥 **只预填、不发送**：点「放入输入框」会把**所有卡片一次性**作为一份语义化草稿写进输入框——每张卡片是独立的原生引用芯片，
+  各自的回复与你的草稿作为文本排在引用之后；不是把多段 `> …` 拼成一个字符串（那样输入框只认第一段，后面的会变源码、回复也会丢），
+  任务还在跑时可以先把回复写好，等结束再发；
 - 🧵 **侧聊接力**：装了 [dsh-sidechat](https://github.com/ZenithJoyH/dsh-sidechat) 时，卡片区会出现「在侧聊中提问」；点它把当前引用 + 每条回复作为草稿送进侧边聊天，主线不中断；
 - 💬 **整条回复引用**：悬停任意 AI 回复，操作行里的「引用」按钮把整条回复加入卡片；
 - ✂️ **划词引用**：在对话区域内选中任意文字（包括你自己发的消息），松开鼠标后点选区旁的「引用卡片」按钮；
 - ✍️ **草稿零污染**：引用不再预填进输入框；输入框里始终只有你自己写的内容；
-- 🚀 **发送时合并**：按 Enter / 点发送时，自动把卡片合并为引用块，然后正常提交（附件、队列等行为仍走官方输入状态机）；
+- 🚀 **发送时合并**：按 Enter / 点发送时，把同一份语义化草稿写回输入框再提交（附件、队列等行为仍走官方输入状态机）；
+- 💬 **已发送消息里引用不再是 `>` 源码**：DSH 的已发送用户消息显示的是序列化后的提示文本，宿主没有为引用块注册渲染规则，`> 引用内容` 会原样显示。
+  本插件注册了一条 user-text 规则（`dsh-quote-block`）+ 渲染器，把发送消息里的引用块重新渲染成和输入框里一样的引用芯片；
+  有一个引用块就渲染一个，回复与正文仍为普通文本。卸载插件即恢复原样。
 - 🌏 中英双语文案，跟随 dsh 语言设置；
 - 🎨 使用 dsh 主题 token，自动适配明暗主题。
 
@@ -71,16 +76,6 @@ dsh plugin --profile desktop add github:ZenithJoyH/dsh-quote
 ```
 
 安装后重启 `dsh web` / 桌面端（或刷新页面）。
-
-### 从 npm 安装（0.1.1 发布后）
-
-> 目前不要用 npm 安装：`0.1.0` 没有 bundle patch，插件管理器会报 “not a bundle”。
-
-`0.1.1` 发布后可用：
-
-```bash
-dsh plugin --profile web add dsh-quote-cards
-```
 
 ### 手动安装（本机）
 

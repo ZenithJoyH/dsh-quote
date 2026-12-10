@@ -90,6 +90,9 @@ vm.runInContext(code, sandbox, { filename: "lib/client.js" });
 assert.ok(loaded, "bundle should expose a module");
 assert.strictEqual(typeof loaded.apply, "function");
 const api = loaded.__test;
+/** Drafts arrive as a string (Markdown fallback) or a semantic document. */
+const draftText = (value) => (typeof value === "string" ? value : (value?.text ?? ""));
+
 assert.ok(api, "test hooks should be exported");
 
 // ---- pure helpers ----
@@ -150,8 +153,8 @@ api.setActiveComposer({
   }
 });
 assert.strictEqual(api.submitWithQuotes(), true);
-assert.ok(submittedDraft.includes("> quoted body"), submittedDraft);
-assert.ok(submittedDraft.endsWith("\n\nmy answer"), submittedDraft);
+assert.ok(draftText(submittedDraft).includes("> quoted body"), draftText(submittedDraft));
+assert.ok(draftText(submittedDraft).endsWith("\n\nmy answer"), draftText(submittedDraft));
 assert.strictEqual(submitted, 1);
 assert.strictEqual(api.quoteItems(S).length, 0, "quotes clear after submit");
 
@@ -169,7 +172,7 @@ api.setActiveComposer({
   inputActions: { setDraft(text) { soloDraft = text; }, submit() { soloSubmits += 1; } }
 });
 assert.strictEqual(api.submitWithQuotes(), true);
-assert.ok(soloDraft.includes("> another quote\n\nonly card reply"), soloDraft);
+assert.ok(draftText(soloDraft).includes("> another quote\n\nonly card reply"), draftText(soloDraft));
 assert.strictEqual(soloSubmits, 1);
 
 // prefill: put quote+reply into the composer draft without submitting
@@ -186,7 +189,7 @@ api.setActiveComposer({
   inputActions: { setDraft(text) { prefilled = text; }, submit() { prefillSubmits += 1; } }
 });
 assert.strictEqual(api.prefillWithQuotes(), true);
-assert.ok(prefilled.includes("> draft quote\n\ndraft reply"), prefilled);
+assert.ok(draftText(prefilled).includes("> draft quote\n\ndraft reply"), draftText(prefilled));
 assert.strictEqual(prefillSubmits, 0, "prefill must not send");
 assert.strictEqual(api.quoteItems(S).length, 0, "cards clear after prefill");
 api.setActiveComposer(null);
@@ -284,4 +287,179 @@ assert.strictEqual(api.quoteItems(S).length, 0, "cards clear after handoff");
 api.setActiveComposer(null);
 api.setPluginCtx(null);
 
+
+
+
+
+
+// ---- semantic multi-quote draft ----
+api.clearQuotes(S);
+api.addQuote(S, { role: "selection", text: "first quote" });
+api.addQuote(S, { role: "selection", text: "second quote" });
+const multiItems = api.quoteItems(S);
+api.setQuoteReply(S, multiItems[0].id, "reply one");
+
+const doc = api.buildMultiQuoteDraft(api.quoteItems(S), "my question");
+assert.strictEqual(doc.quotes.length, 2, "one quote span per card");
+assert.strictEqual(doc.text.slice(doc.quotes[0].offset, doc.quotes[0].offset + doc.quotes[0].length), "> first quote");
+assert.strictEqual(doc.text.slice(doc.quotes[1].offset, doc.quotes[1].offset + doc.quotes[1].length), "> second quote");
+assert.ok(doc.text.includes("reply one"), doc.text);
+assert.ok(doc.text.endsWith("my question"), doc.text);
+
+/** A composer double whose state reflects the quote nodes actually created. */
+function makeMachine(options = {}) {
+	const machine = {
+		drafts: [],
+		quotes: [],
+		texts: [],
+		setDraftCalls: 0,
+		setDraft(value) {
+			machine.setDraftCalls += 1;
+			machine.drafts.push(value);
+			if (typeof value === "string") {
+				if (options.acceptStrings !== false) machine.draft = value;
+				return;
+			}
+			machine.draft = value?.text ?? "";
+			// The host editor builds one node per span it accepts.
+			if (options.acceptQuotes !== false) {
+				machine.quotes = (value?.quotes ?? []).map((quote) => ({ text: quote.text }));
+			}
+		},
+		insertQuote(text) {
+			if (options.insertQuote === false) return false;
+			machine.quotes.push({ text });
+			machine.draft = (machine.draft ?? "") + "> " + text;
+			return true;
+		},
+		insertText(text) {
+			machine.texts.push(text);
+			machine.draft = (machine.draft ?? "") + text;
+			return true;
+		},
+		state: {
+			getSnapshot: () => ({ phase: "plain", draft: machine.draft ?? "", draftRev: machine.setDraftCalls + machine.texts.length, quotes: machine.quotes })
+		}
+	};
+	return machine;
+}
+
+function useMachine(machine) {
+	api.setPluginCtx({ get: (name) => {
+		if (name === "sessions") return { scope: () => ({ sessionId: S }) };
+		if (name === "conversation") return { input: { for: () => machine } };
+		return undefined;
+	} });
+}
+
+// one semantic write carries both cards and the replies
+const machine = makeMachine();
+useMachine(machine);
+api.setActiveComposer({
+	sessionId: S,
+	t,
+	phase: "plain",
+	draftRef: { current: "my question" },
+	inputActions: { setDraft() {}, submit() {} }
+});
+assert.strictEqual(api.prefillWithQuotes(), true);
+assert.strictEqual(machine.quotes.length, 2, "both cards became quote nodes");
+assert.strictEqual(machine.quotes.map((quote) => quote.text).join("|"), "first quote|second quote");
+assert.strictEqual(api.quoteItems(S).length, 0, "dock clears after acceptance");
+
+// a composer that refuses the document falls back to one insertQuote per card
+api.clearQuotes(S);
+api.addQuote(S, { role: "selection", text: "alpha" });
+api.addQuote(S, { role: "selection", text: "beta" });
+const strict = makeMachine({ acceptQuotes: false, acceptStrings: false });
+useMachine(strict);
+api.setActiveComposer({
+	sessionId: S,
+	t,
+	phase: "plain",
+	draftRef: { current: "body" },
+	inputActions: { setDraft() {}, submit() {} }
+});
+assert.strictEqual(api.prefillWithQuotes(), true);
+assert.strictEqual(strict.quotes.map((quote) => quote.text).join("|"), "alpha|beta", "per-card fallback keeps every card");
+assert.ok((strict.draft ?? "").includes("body"), "typed body is appended");
+
+// a composer with no insertQuote falls back to the Markdown draft
+api.clearQuotes(S);
+api.addQuote(S, { role: "selection", text: "gamma" });
+const deaf = makeMachine({ acceptQuotes: false, insertQuote: false });
+useMachine(deaf);
+let markdown = null;
+api.setActiveComposer({
+	sessionId: S,
+	t,
+	phase: "plain",
+	draftRef: { current: "" },
+	inputActions: { setDraft(value) { markdown = value; }, submit() {} }
+});
+assert.strictEqual(api.prefillWithQuotes(), true);
+assert.ok(markdown !== null, "the dock falls back when no quote node can be created");
+
+// submit uses the verified native path
+api.clearQuotes(S);
+api.addQuote(S, { role: "selection", text: "delta" });
+const submitMachine = makeMachine();
+useMachine(submitMachine);
+let submittedNative = 0;
+api.setActiveComposer({
+	sessionId: S,
+	t,
+	phase: "plain",
+	draftRef: { current: "send it" },
+	inputActions: { setDraft() { throw new Error("markdown path should not run"); }, submit() { submittedNative += 1; } }
+});
+assert.strictEqual(api.submitWithQuotes(), true);
+assert.strictEqual(submittedNative, 1);
+assert.strictEqual(submitMachine.quotes.map((quote) => quote.text).join("|"), "delta");
+assert.strictEqual(api.quoteItems(S).length, 0);
+
+api.setPluginCtx(null);
 console.log("ok — dsh-quote smoke test passed");
+
+// ---- sent-message quote blocks render as previews again ----
+assert.strictEqual(typeof api.quoteBlockRule.match, "function", "rule registered for tests");
+
+// single block, mid-text
+const sentText = "先看这条：\n\n> quoted body\n\n然后怎么办？";
+const hit = api.quoteBlockRule.match(sentText, 0);
+assert.ok(hit, "a quote block is matched");
+assert.strictEqual(hit.id, "dsh-quote-block");
+assert.strictEqual(sentText.slice(hit.start, hit.end), "> quoted body");
+assert.strictEqual(api.unquoteBlock(sentText.slice(hit.start, hit.end)), "quoted body");
+
+// multiple blocks separated by the reply text
+const multiText = "> first block\n\nreply line\n\n> second block\n\nand a question";
+let cursor = 0;
+const found = [];
+for (;;) {
+	const m = api.quoteBlockRule.match(multiText, cursor);
+	if (m === undefined) break;
+	found.push(multiText.slice(m.start, m.end));
+	cursor = m.end;
+}
+assert.deepStrictEqual(found, ["> first block", "> second block"]);
+
+// non-quote text is left alone
+assert.strictEqual(api.quoteBlockRule.match("普通问题，没有引用", 0), undefined);
+// a ">" inside a sentence does not start a block
+assert.strictEqual(api.quoteBlockRule.match("a > b 的比较", 0), undefined);
+
+
+for (const metaKey of [true, false]) {
+  const sessionId = "gesture";
+  api.addQuote(sessionId, { role: "selection", text: "quoted text" });
+  let prepared;
+  api.setActiveComposer({ sessionId, t, phase: "plain", draftRef: { current: "reply" },
+    inputActions: { setDraft(value) { prepared = value; }, submit() { throw new Error("native host owns submit"); } } });
+  const target = new sandbox.Element();
+  target.closest = () => ({ hasAttribute: () => false });
+  documentListeners.keydown[0]({ key: "Enter", metaKey, target,
+    preventDefault() { throw new Error("unexpected interception"); },
+    stopPropagation() { throw new Error("gesture must reach host"); } });
+  assert.match(draftText(prepared), /quoted text/);
+}

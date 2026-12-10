@@ -1,6 +1,6 @@
 {
   "name": "dsh-quote-cards",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "DSH web plugin: collect quoted fragments as cards above the composer, then send them as one attributed blockquote. DSH Web 插件：多段引用卡片。",
   "keywords": [
     "dsh",
